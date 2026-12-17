@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dijital Buket</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="sahne"></canvas>
+<script>
+// ---------- Tuval ve karakter ızgarası ----------
+const tuval = document.getElementById('sahne');
+const ctx = tuval.getContext('2d');
+const HUCRE = 4;                       // bir karakter kaç piksel
+const KARAKTER = ' .:-=+*#%@';         // koyudan açığa
+let sutun, satir;
+
+function boyutla() {
+  const dpr = window.devicePixelRatio || 1;
+  tuval.width = innerWidth * dpr;
+  tuval.height = innerHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sutun = Math.floor(innerWidth / HUCRE);
+  satir = Math.floor(innerHeight / HUCRE);
+}
+addEventListener('resize', boyutla);
+boyutla();
+
+// ---------- Küçük vektör yardımcıları ----------
+const ekle = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const cikar = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const carp = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const capraz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const birim = a => { const u = Math.hypot(...a) || 1; return carp(a, 1 / u); };
+const karistir = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+
+// ---------- 3B noktalar ----------
+// her nokta: { p: [x,y,z], n: [nx,ny,nz], renk: [r,g,b] }
+const noktalar = [];
+
+// Yerel şekli (y ekseni yukarı) verilen yöne çevirip yerleştirir
+function yerlestir(merkez, yon) {
+  const y = birim(yon);
+  const yardimci = Math.abs(y[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const x = birim(capraz(yardimci, y));
+  const z = capraz(x, y);
+  return v => ekle(merkez, ekle(ekle(carp(x, v[0]), carp(y, v[1])), carp(z, v[2])));
+}
+
+// Bir yüzeyi (u,v) ızgarasıyla noktalara çevirir
+function yuzey(sekil, renk, donustur, adimU, adimV) {
+  const e = 0.001;
+  for (let i = 0; i <= adimU; i++) {
+    for (let j = 0; j <= adimV; j++) {
+      const u = i / adimU, v = j / adimV * 2 - 1;
+      const p = sekil(u, v);
+      if (!p) continue;
+      const pu = sekil(Math.min(u + e, 1), v), pv = sekil(u, Math.min(v + e, 1));
+      const n = birim(capraz(cikar(pu, p), cikar(pv, p)));
+      const dp = donustur(p), dn = cikar(donustur(ekle(p, n)), donustur([0, 0, 0]));
+      noktalar.push({ p: dp, n: birim(dn), renk: renk(u, v) });
+    }
+  }
+}
+
+// ---------- Zambak ----------
+function zambak(merkez, yon, boy) {
+  const donustur = yerlestir(merkez, yon);
+  const YAPRAK = 6;
+  for (let k = 0; k < YAPRAK; k++) {
+    const aci = k / YAPRAK * Math.PI * 2 + (k % 2) * 0.15;
+    const ic = k % 2 === 0;                       // iç ve dış halka biraz farklı
+    const uzun = boy * (ic ? 1 : 0.92);
+    const sekil = (u, v) => {
+      const genislik = Math.pow(Math.sin(Math.PI * Math.min(u * 1.1, 1)), 0.7) * 0.28 * uzun;
+      const r = u * uzun;                         // merkezden uzaklık
+      const h = uzun * (1.3 * u - 1.0 * u * u);   // önce yükselir, sonra geriye kıvrılır
+      const kavis = -Math.abs(v) * 0.12 * uzun * u; // yaprağın ortası çukur
+      const yanX = -Math.sin(aci), yanZ = Math.cos(aci);
+      return [
+        Math.cos(aci) * r + yanX * v * genislik,
+        h + kavis,
+        Math.sin(aci) * r + yanZ * v * genislik
+      ];
+    };
+    const renk = (u, v) => {
+      const kenar = Math.abs(v);
+      let c = karistir([230, 40, 130], [255, 235, 245], Math.pow(kenar, 1.2)); // orta koyu, kenar açık
+      c = karistir([255, 240, 220], c, Math.min(u * 4, 1));                   // dibi açık
+      if (Math.random() < 0.05 && u > 0.15 && u < 0.6) c = [120, 10, 50];     // benekler
+      return c;
+    };
+    yuzey(sekil, renk, donustur, 120, 40);
+  }
+  // Ercikler (6 ince sap + turuncu uç)
+  for (let k = 0; k < 6; k++) {
+    const aci = k / 6 * Math.PI * 2 + 0.3;
+    for (let t = 0; t <= 1; t += 0.02) {
+      const r = t * boy * 0.45, h = t * boy * 0.55;
+      const uc = t > 0.9;
+      const p = donustur([Math.cos(aci) * r, h, Math.sin(aci) * r]);
+      noktalar.push({ p, n: birim(cikar(p, merkez)), renk: uc ? [230, 110, 30] : [200, 230, 170] });
+    }
+  }
+}
+
+// ---------- Gül (tek parça sarmal) ----------
+function gul(merkez, yon, boy, tur) {
+  const donustur = yerlestir(merkez, yon);
+  const renkler = {
+    kirmizi: [[110, 10, 30], [215, 40, 70]],
+    pembe:   [[150, 40, 80], [250, 150, 180]],
+    krem:    [[190, 140, 110], [255, 235, 215]]
+  }[tur];
+  const TUR = 3.2;                                   // sarmal kaç kez döner
+  const sekil = (u, v) => {
+    // v'yi 0..1 aralığına al: 0 = gülün dibi, 1 = yaprağın üst kenarı
+    const h = (v + 1) / 2;
+    const a = u * TUR * Math.PI * 2;
+    const r = boy * (0.04 + 0.5 * u) * (1 + 0.25 * h * h * u);   // dışa doğru açılır
+    const dalga = 1 + 0.06 * Math.sin(a * 2.5) * u;              // kenarlar hafif dalgalı
+    const y = boy * h * (0.55 - 0.3 * u);                         // dış yapraklar daha alçak
+    return [Math.cos(a) * r * dalga, y, Math.sin(a) * r * dalga];
+  };
+  const renk = (u, v) => {
+    const h = (v + 1) / 2;
+    let c = karistir(renkler[0], renkler[1], 0.3 + 0.7 * u);
+    if (h > 0.85) c = karistir(c, [255, 245, 245], 0.45);         // yaprak kenarı parlak
+    return c;
+  };
+  yuzey(sekil, renk, donustur, 700, 18);
+}
+
+// ---------- Yeşil yaprak ----------
+function yaprak(merkez, yon, boy) {
+  const donustur = yerlestir(merkez, yon);
+  const sekil = (u, v) => {
+    const genislik = Math.sin(Math.PI * u) * 0.22 * boy;
+    const egri = -u * u * 0.35 * boy;                             // ucu aşağı sarkar
+    return [v * genislik, u * boy, egri + Math.abs(v) * 0.04 * boy];
+  };
+  const renk = (u, v) => {
+    const c = karistir([40, 110, 50], [120, 190, 100], u * 0.6 + Math.abs(v) * 0.4);
+    return Math.abs(v) < 0.06 ? [170, 220, 150] : c;              // orta damar
+  };
+  yuzey(sekil, renk, donustur, 70, 22);
+}
+
+// ---------- Ambalaj kâğıdı (koni) ----------
+function ambalaj() {
+  const sekil = (u, v) => {
+    const a = v * Math.PI;                                   // tam tur
+    const dalga = 1 + 0.07 * Math.sin(a * 9);                // kâğıt kıvrımları
+    const r = (0.12 + u * 1.15) * dalga;
+    const kenar = u > 0.9 ? 0.15 * Math.sin(a * 5) * (u - 0.9) * 10 : 0; // üst kenar dalgalı
+    return [Math.cos(a) * r, -2.6 + u * 2.0 + kenar, Math.sin(a) * r];
+  };
+  const renk = (u, v) => {
+    const kivrim = 0.5 + 0.5 * Math.sin(v * Math.PI * 9);
+    return karistir([215, 150, 165], [250, 215, 222], kivrim * 0.6 + u * 0.2);
+  };
+  yuzey(sekil, renk, x => x, 150, 330);
+}
+
+// ---------- Fiyonk ----------
+function fiyonk() {
+  const Y = -1.95, R = 0.6;                     // koninin biraz dışında
+  const ekleNokta = (p, n) => noktalar.push({ p, n: birim(n), renk: [250, 225, 230] });
+  // kurdele bandı
+  for (let a = 0; a < Math.PI * 2; a += 0.01)
+    for (let h = -0.06; h <= 0.06; h += 0.012)
+      ekleNokta([Math.cos(a) * R, Y + h, Math.sin(a) * R], [Math.cos(a), 0, Math.sin(a)]);
+  // iki halka (sol ve sağ)
+  for (const yan of [-1, 1])
+    for (let a = 0; a < Math.PI * 2; a += 0.015)
+      for (let w = -0.06; w <= 0.06; w += 0.012) {
+        const x = yan * (0.32 + 0.32 * Math.cos(a)), y = Y + 0.2 * Math.sin(a);
+        ekleNokta([x, y, R + 0.05 + w], [Math.cos(a) * yan, Math.sin(a), 0.3]);
+      }
+  // iki sarkan uç
+  for (const yan of [-1, 1])
+    for (let t = 0; t <= 1; t += 0.008)
+      for (let w = -0.05; w <= 0.05; w += 0.012)
+        ekleNokta([yan * (0.05 + t * 0.3) + w, Y - t * 0.6, R + 0.08], [0, 0, 1]);
+}
+
+// ---------- Buketi diz ----------
+const ALT = [0, -1.8, 0];                        // çiçekler bu noktadan dışa bakar
+function koy(cicek, x, y, z, boy) {
+  cicek([x, y, z], cikar([x, y, z], ALT), boy);
+}
+// yeşil yapraklar (çiçeklerin arkasından dışarı taşar)
+for (let k = 0; k < 9; k++) {
+  const a = k / 9 * Math.PI * 2 + 0.2;
+  const p = [Math.cos(a) * 0.85, -0.35, Math.sin(a) * 0.85];
+  yaprak(p, cikar([Math.cos(a) * 2.2, 0.6, Math.sin(a) * 2.2], p), 1.0);
+}
+// zambaklar dış halkada
+for (let k = 0; k < 5; k++) {
+  const a = k / 5 * Math.PI * 2;
+  koy(zambak, Math.cos(a) * 0.95, -0.05, Math.sin(a) * 0.95, 1.0);
+}
+// güller ortada, biraz daha yüksekte
+koy((m, y, b) => gul(m, y, b, 'kirmizi'), 0.0, 0.55, 0.0, 0.75);
+koy((m, y, b) => gul(m, y, b, 'krem'),    0.5, 0.4, 0.3, 0.65);
+koy((m, y, b) => gul(m, y, b, 'pembe'),  -0.5, 0.4, 0.3, 0.65);
+koy((m, y, b) => gul(m, y, b, 'krem'),   -0.3, 0.4, -0.5, 0.65);
+koy((m, y, b) => gul(m, y, b, 'pembe'),   0.35, 0.4, -0.5, 0.65);
+ambalaj();
+fiyonk();
+
+// ---------- Açılış animasyonu: her noktaya bir "geliş zamanı" ver ----------
+const SURE = 6.0;                                  // kelebeğin buketi kurma süresi (sn)
+const GECIS = 0.9;                                 // bir noktanın yerine uçma süresi (sn)
+let ymin = Infinity, ymax = -Infinity;
+for (const nk of noktalar) { ymin = Math.min(ymin, nk.p[1]); ymax = Math.max(ymax, nk.p[1]); }
+
+// Kelebeğin yolu: buketin etrafında aşağıdan yukarı sarmal çizer
+function kelebekYolu(t) {
+  const k = t / SURE;
+  const a = k * Math.PI * 2 * 1.5 + 1.0;
+  const r = 1.7 + Math.max(0, k - 1) * 3;           // bitince uzaklaşır
+  const y = ymin + (ymax - ymin + 0.6) * k;
+  return [Math.cos(a) * r, y, Math.sin(a) * r];
+}
+
+for (const nk of noktalar) {
+  nk.t = (nk.p[1] - ymin) / (ymax - ymin) * SURE * 0.92 + Math.random() * 0.35;
+  const b = kelebekYolu(nk.t);
+  nk.s = [b[0] + (Math.random() - 0.5) * 0.7, b[1] + (Math.random() - 0.5) * 0.7, b[2] + (Math.random() - 0.5) * 0.7];
+}
+
+// Kelebek şekli: kanatlar (yerel koordinat, x = yana, y = ileri, z = yukarı)
+const kanatNoktalari = [];
+for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) {
+  const u = i / 40, v = j / 40;                      // u: gövdeden dışa, v: önden arkaya
+  const y = (v - 0.5) * 0.5;
+  const ust = y > 0;
+  const boyut = ust ? 0.36 : 0.26;                   // üst kanat büyük, alt kanat küçük
+  const sinir = boyut * Math.sin(Math.PI * Math.min(1, Math.abs(y) / 0.25)) ** 0.6;
+  const x = u * sinir + 0.02;
+  if (u * sinir < 0.005) continue;
+  const kenar = u > 0.85;
+  const renk = kenar ? [20, 30, 70] : karistir([30, 80, 230], [140, 210, 255], u * 0.8 + (ust ? 0.2 : 0));
+  kanatNoktalari.push({ x, y, renk });
+}
+
+const NOT = [...'Bu çiçekler senin için 💐'];    // buketin altındaki not
+const KELEBEK = 2.0;                               // kelebeğin büyüklüğü
+const parcaciklar = [];                             // kelebeğin bıraktığı ışıltılar
+let baslangic = performance.now();
+addEventListener('click', () => {                   // tıklayınca baştan oynat
+  baslangic = performance.now();
+  parcaciklar.length = 0;
+});
+
+// ---------- Çizim ----------
+const ISIK = birim([0.4, 0.7, 0.6]);
+const kucuk = document.createElement('canvas');     // düşük çözünürlüklü renk katmanı
+const kctx = kucuk.getContext('2d');
+const harfTuval = document.createElement('canvas'); // karakter katmanı
+const hctx = harfTuval.getContext('2d');
+
+// Her karakterin küçük bir şablonunu bir kez çiz (hangi pikselleri dolu)
+const sablonlar = [...KARAKTER].map(ch => {
+  const c = document.createElement('canvas');
+  c.width = c.height = HUCRE;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.fillStyle = '#fff';
+  x.font = `${HUCRE + 1}px monospace`;
+  x.textBaseline = 'top';
+  x.fillText(ch, 0, 0);
+  const d = x.getImageData(0, 0, HUCRE, HUCRE).data;
+  const a = new Uint8Array(HUCRE * HUCRE);
+  for (let k = 0; k < a.length; k++) a[k] = d[k * 4 + 3] * 0.8;
+  return a;
+});
+let onceki = performance.now();
+
+function ciz(simdi) {
+  const t = (simdi - baslangic) / 1000;
+  const dt = Math.min(0.05, (simdi - onceki) / 1000);
+  onceki = simdi;
+
+  const aci = simdi * 0.0004;
+  const ca = Math.cos(aci), sa = Math.sin(aci);
+  const egim = 0.45, cp = Math.cos(egim), sp = Math.sin(egim);
+  const kameraUzak = 5.5;
+  const olcek = Math.min(sutun, satir) * 1.1;
+
+  const N = sutun * satir;
+  const derinlik = new Float32Array(N).fill(Infinity);
+  const isik = new Float32Array(N);
+  const renk = new Array(N);
+
+  // Bir 3B noktayı ekrana koy (öndeki kazanır)
+  function koyEkrana(p, n, c, parlak) {
+    const x = p[0] * ca + p[2] * sa;
+    const z0 = -p[0] * sa + p[2] * ca;
+    const y0 = p[1] + 0.6;
+    const y = y0 * cp - z0 * sp;                    // kamera biraz yukarıdan bakar
+    const z = y0 * sp + z0 * cp;
+    const d = kameraUzak - z;
+    if (d < 0.3) return;
+    const sx = Math.floor(sutun / 2 + (x / d) * olcek);
+    const sy = Math.floor(satir / 2 - (y / d) * olcek);
+    if (sx < 0 || sy < 0 || sx >= sutun || sy >= satir) return;
+    const i = sy * sutun + sx;
+    if (d >= derinlik[i]) return;
+    derinlik[i] = d;
+    let l = parlak;
+    if (n) {
+      const nx = n[0] * ca + n[2] * sa, nz0 = -n[0] * sa + n[2] * ca;
+      const ny = n[1] * cp - nz0 * sp, nz = n[1] * sp + nz0 * cp;
+      l = Math.min(1.15, 0.7 + 0.5 * Math.abs(nx * ISIK[0] + ny * ISIK[1] + nz * ISIK[2]));
+    }
+    isik[i] = l;
+    renk[i] = c;
+  }
+
+  // Buket noktaları (açılışta kelebeğin arkasından yerlerine uçarlar)
+  for (const nk of noktalar) {
+    if (t < nk.t) continue;
+    const k = Math.min(1, (t - nk.t) / GECIS);
+    if (k >= 1) { koyEkrana(nk.p, nk.n, nk.renk); continue; }
+    const e = 1 - Math.pow(1 - k, 3);               // yumuşak yavaşlama
+    const p = karistir(nk.s, nk.p, e);
+    koyEkrana(p, nk.n, karistir([200, 230, 255], nk.renk, e));
+  }
+
+  // Kelebek
+  if (t < SURE + 3) {
+    const b = kelebekYolu(t), b2 = kelebekYolu(t + 0.05);
+    const ileri = birim(cikar(b2, b));
+    const yukari = [0, 1, 0];
+    const yan = birim(capraz(ileri, yukari));
+    const ust = capraz(yan, ileri);
+    const cirpma = Math.sin(t * 22) * 0.9;           // kanat çırpma açısı
+    const cc = Math.cos(cirpma), cs = Math.sin(cirpma);
+    for (const kn of kanatNoktalari) for (const taraf of [-1, 1]) {
+      const lx = kn.x * cc * taraf * KELEBEK, lz = kn.x * cs * KELEBEK;  // kanat gövde ekseninde döner
+      const p = ekle(b, ekle(ekle(carp(yan, lx), carp(ileri, kn.y * KELEBEK)), carp(ust, lz)));
+      koyEkrana(p, null, kn.renk, 1.0);
+    }
+    for (let g = -0.3; g <= 0.3; g += 0.01) koyEkrana(ekle(b, carp(ileri, g)), null, [15, 15, 30], 1.0); // gövde
+    // ışıltı bırak
+    for (let q = 0; q < 6; q++)
+      parcaciklar.push({ p: ekle(b, [(Math.random() - .5) * .2, (Math.random() - .5) * .2, (Math.random() - .5) * .2]),
+                         h: [(Math.random() - .5) * .3, -0.2 - Math.random() * 0.3, (Math.random() - .5) * .3], omur: 1.2 });
+  }
+  for (let q = parcaciklar.length - 1; q >= 0; q--) {
+    const pc = parcaciklar[q];
+    pc.omur -= dt;
+    if (pc.omur <= 0) { parcaciklar.splice(q, 1); continue; }
+    pc.p = ekle(pc.p, carp(pc.h, dt));
+    koyEkrana(pc.p, null, karistir([60, 120, 255], [230, 245, 255], pc.omur / 1.2), 1.0);
+  }
+
+  // 1) Renk katmanı: her hücre bir piksel, sonra yumuşatarak büyütülür (pürüzsüz görünüm)
+  if (kucuk.width !== sutun || kucuk.height !== satir) { kucuk.width = sutun; kucuk.height = satir; }
+  const resim = kctx.createImageData(sutun, satir);
+  for (let i = 0; i < N; i++) {
+    const c = renk[i];
+    if (!c) continue;
+    const l = isik[i] * 0.8;
+    resim.data[i * 4] = c[0] * l; resim.data[i * 4 + 1] = c[1] * l; resim.data[i * 4 + 2] = c[2] * l;
+    resim.data[i * 4 + 3] = 255;
+  }
+  kctx.putImageData(resim, 0, 0);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(kucuk, 0, 0, sutun * HUCRE, satir * HUCRE);
+
+  // 2) Karakter katmanı: karakterleri hazır şablondan piksel piksel kopyala (hızlı)
+  const G = innerWidth, Y = innerHeight;
+  if (harfTuval.width !== G || harfTuval.height !== Y) { harfTuval.width = G; harfTuval.height = Y; }
+  const harf = hctx.createImageData(G, Y);
+  const hd = harf.data;
+  for (let i = 0; i < N; i++) {
+    const c = renk[i];
+    if (!c) continue;
+    const l = isik[i] * 1.2;
+    const r = Math.min(255, c[0] * l), g = Math.min(255, c[1] * l), bb = Math.min(255, c[2] * l);
+    const sablon = sablonlar[Math.min(9, 2 + (isik[i] * 8) | 0)];
+    const x0 = (i % sutun) * HUCRE, y0 = ((i / sutun) | 0) * HUCRE;
+    for (let yy = 0; yy < HUCRE; yy++) {
+      let o = ((y0 + yy) * G + x0) * 4;
+      for (let xx = 0; xx < HUCRE; xx++, o += 4) {
+        const al = sablon[yy * HUCRE + xx];
+        if (!al) continue;
+        hd[o] = r; hd[o + 1] = g; hd[o + 2] = bb; hd[o + 3] = al;
+      }
+    }
+  }
+  hctx.putImageData(harf, 0, 0);
+  ctx.drawImage(harfTuval, 0, 0, G, Y);
+
+  // 3) Not: buket bitince harf harf yazılır
+  const notBasla = SURE + 0.8;
+  if (t > notBasla) {
+    const kac = Math.min(NOT.length, Math.floor((t - notBasla) * 10));
+    const boyut = Math.max(22, Math.min(innerWidth, innerHeight) * 0.06);
+    ctx.font = `italic ${boyut}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(255, 120, 180, 0.9)';     // pembe parıltı
+    ctx.shadowBlur = boyut * 0.6;
+    ctx.fillStyle = '#ffe6f0';
+    ctx.fillText(NOT.slice(0, kac).join(''), innerWidth / 2, innerHeight - boyut * 1.2);
+    ctx.shadowBlur = 0;
+    ctx.textAlign = 'left';
+  }
+  requestAnimationFrame(ciz);
+}
+requestAnimationFrame(ciz);
+</script>
+</body>
+</html>
